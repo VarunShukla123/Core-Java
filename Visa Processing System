@@ -1,0 +1,1999 @@
+import javax.imageio.ImageIO;
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.awt.event.*;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+
+class User {
+    String username;
+    String password;
+    String role;
+    String status = "active";
+    int loginCount = 0;
+    String lastLogin = "";
+    String approvedBy = "";
+    String registrationDate = "";
+
+    // profile fields
+    String firstName = "";
+    String lastName = "";
+    String phone = "";
+    String email = "";
+    String photoPath = "";
+
+    public User(String username, String password, String role) {
+        this.username = username;
+        this.password = password;
+        this.role = role;
+    }
+}
+
+class Applicant {
+    String appId, firstName, middleName, lastName, passportNo, nationality, visaType;
+    String passportPhoto = "", passportFirstPage = "", passportLastPage = "", voterIdPhoto = "", signaturePhoto = "";
+    String biometricStatus = "Not Done", interviewStatus = "Not Scheduled", status = "Pending", processingTime = "";
+    boolean paymentDone = false;
+    String transactionId = "";
+
+    Applicant(String appId, String firstName, String middleName, String lastName, String passportNo, String nationality, String visaType) {
+        this.appId = appId;
+        this.firstName = firstName;
+        this.middleName = middleName;
+        this.lastName = lastName;
+        this.passportNo = passportNo;
+        this.nationality = nationality;
+        this.visaType = visaType;
+        this.processingTime = getProcessingTime(visaType);
+    }
+
+    private String getProcessingTime(String type) {
+        if (type.equals("Tourist")) return "3-4 days";
+        else if (type.equals("Student")) return "2-3 days";
+        else if (type.equals("Work")) return "4-5 days";
+        else if (type.equals("Business")) return "1-2 days";
+        else return "2-3 days";
+    }
+
+    public static int getFee(String visaType) {
+        if (visaType.equals("Tourist")) return 50;
+        else if (visaType.equals("Student")) return 30;
+        else if (visaType.equals("Work")) return 60;
+        else if (visaType.equals("Business")) return 100;
+        else return 50;
+    }
+
+    public String toFileString() {
+        return appId + "," + firstName + "," + middleName + "," + lastName + "," + passportNo + "," +
+                nationality + "," + visaType + "," +
+                (passportPhoto != null ? passportPhoto : "") + "," +
+                (passportFirstPage != null ? passportFirstPage : "") + "," +
+                (passportLastPage != null ? passportLastPage : "") + "," +
+                (voterIdPhoto != null ? voterIdPhoto : "") + "," +
+                (signaturePhoto != null ? signaturePhoto : "") + "," +
+                biometricStatus + "," + interviewStatus + "," + status + "," + processingTime + "," +
+                paymentDone + "," + transactionId;
+    }
+
+    public static Applicant fromFileString(String line) {
+        String[] d = line.split(",", -1);
+        if (d.length >= 7) {
+            Applicant a = new Applicant(d[0], d[1], d[2], d[3], d[4], d[5], d[6]);
+            if (d.length > 7) a.passportPhoto = d[7];
+            if (d.length > 8) a.passportFirstPage = d[8];
+            if (d.length > 9) a.passportLastPage = d[9];
+            if (d.length > 10) a.voterIdPhoto = d[10];
+            if (d.length > 11) a.signaturePhoto = d[11];
+            if (d.length > 12) a.biometricStatus = d[12];
+            if (d.length > 13) a.interviewStatus = d[13];
+            if (d.length > 14) a.status = d[14];
+            if (d.length > 15) a.processingTime = d[15];
+            if (d.length > 16) a.paymentDone = Boolean.parseBoolean(d[16]);
+            if (d.length > 17) a.transactionId = d[17];
+            return a;
+        }
+        return null;
+    }
+
+    private String getFileName(String fullPath) {
+        if (fullPath == null || fullPath.isEmpty()) return "N/A";
+        File f = new File(fullPath);
+        return f.getName();
+    }
+
+    public String toString() {
+        return "═══════════════════════════════════════\n" +
+                "APPLICATION ID: " + appId + "\n" +
+                "Name: " + firstName + " " + middleName + " " + lastName + "\n" +
+                "Passport No: " + passportNo + "\n" +
+                "Nationality: " + nationality + "\n" +
+                "Visa Type: " + visaType + "\n" +
+                "Passport Photo: " + getFileName(passportPhoto) + "\n" +
+                "Passport First Page: " + getFileName(passportFirstPage) + "\n" +
+                "Passport Last Page: " + getFileName(passportLastPage) + "\n" +
+                "Voter ID: " + getFileName(voterIdPhoto) + "\n" +
+                "Signature: " + getFileName(signaturePhoto) + "\n" +
+                "Biometric Status: " + biometricStatus + "\n" +
+                "Interview Status: " + interviewStatus + "\n" +
+                "Processing Time: " + processingTime + "\n" +
+                "Payment Status: " + (paymentDone ? "Completed" : "Pending") + "\n" +
+                "Transaction ID: " + (transactionId.isEmpty() ? "N/A" : transactionId) + "\n" +
+                "STATUS: " + status + "\n" +
+                "═══════════════════════════════════════\n";
+    }
+}
+
+class FileHandler {
+    private static final String FILE_NAME = "visa_data.txt";
+    private static final String USER_FILE = "user_data.txt";
+    private static final String AUDIT_FILE = "audit_log.txt";
+
+    public static void init() {
+        try {
+            File uf = new File(USER_FILE);
+            if (!uf.exists()) {
+                uf.createNewFile();
+                // create default superadmin as ACTIVE so you can login immediately
+                saveUser("superadmin", "admin123", "superadmin",
+                        "Super", "Admin", "9999999999", "superadmin@example.com", "", "active");
+            }
+            File vf = new File(FILE_NAME);
+            if (!vf.exists()) vf.createNewFile();
+            File af = new File(AUDIT_FILE);
+            if (!af.exists()) af.createNewFile();
+        } catch (IOException ex) {
+            ex.printStackTrace();
+        }
+    }
+
+    public static void saveApplicant(Applicant a) {
+        try (BufferedWriter bw = new BufferedWriter(new FileWriter(FILE_NAME, true))) {
+            bw.write(a.toFileString());
+            bw.newLine();
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(null, "Error saving applicant!");
+        }
+    }
+
+    public static List<Applicant> readApplicants() {
+        List<Applicant> list = new ArrayList<>();
+        try (BufferedReader br = new BufferedReader(new FileReader(FILE_NAME))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                Applicant a = Applicant.fromFileString(line);
+                if (a != null) list.add(a);
+            }
+        } catch (IOException e) {
+        }
+        return list;
+    }
+
+    public static void updateFile(List<Applicant> applicants) {
+        try (BufferedWriter bw = new BufferedWriter(new FileWriter(FILE_NAME))) {
+            for (Applicant a : applicants) {
+                bw.write(a.toFileString());
+                bw.newLine();
+            }
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(null, "Error updating file!");
+        }
+    }
+
+    // minimal overload kept for backwards compatibility
+    public static void saveUser(String username, String password, String role) {
+        saveUser(username, password, role, "", "", "", "", "", "pending");
+    }
+
+    public static void saveUser(String username, String password, String role,
+                                String firstName, String lastName, String phone, String email,
+                                String photoPath, String status) {
+        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        try (BufferedWriter bw = new BufferedWriter(new FileWriter(USER_FILE, true))) {
+            // username,password,role,firstName,lastName,phone,email,photoPath,status,loginCount,lastLogin,approvedBy,registrationDate
+            String line = username + "," + password + "," + role + "," +
+                    (firstName == null ? "" : firstName) + "," +
+                    (lastName == null ? "" : lastName) + "," +
+                    (phone == null ? "" : phone) + "," +
+                    (email == null ? "" : email) + "," +
+                    (photoPath == null ? "" : photoPath) + "," +
+                    (status == null ? "pending" : status) + "," +
+                    "0,," + "," + stamp;
+            bw.write(line);
+            bw.newLine();
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(null, "Error saving user!");
+        }
+    }
+
+    public static List<User> readUsers() {
+        List<User> users = new ArrayList<>();
+        try (BufferedReader br = new BufferedReader(new FileReader(USER_FILE))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String[] d = line.split(",", -1);
+                if (d.length >= 3) {
+                    User u = new User(d[0], d[1], d[2]);
+                    if (d.length > 3) u.firstName = d[3];
+                    if (d.length > 4) u.lastName = d[4];
+                    if (d.length > 5) u.phone = d[5];
+                    if (d.length > 6) u.email = d[6];
+                    if (d.length > 7) u.photoPath = d[7];
+                    if (d.length > 8 && !d[8].isEmpty()) u.status = d[8];
+                    else if (d.length > 3 && !d[3].isEmpty() && d.length <= 8) u.status = d[3];
+                    if (d.length > 9 && !d[9].isEmpty()) {
+                        try { u.loginCount = Integer.parseInt(d[9]); } catch (Exception ex) {}
+                    }
+                    if (d.length > 10) u.lastLogin = d[10];
+                    if (d.length > 11) u.approvedBy = d[11];
+                    if (d.length > 12) u.registrationDate = d[12];
+                    users.add(u);
+                }
+            }
+        } catch (IOException e) {
+        }
+        return users;
+    }
+
+    public static void updateUsers(List<User> users) {
+        try (BufferedWriter bw = new BufferedWriter(new FileWriter(USER_FILE))) {
+            for (User u : users) {
+                bw.write(u.username + "," + u.password + "," + u.role + "," +
+                        (u.firstName == null ? "" : u.firstName) + "," +
+                        (u.lastName == null ? "" : u.lastName) + "," +
+                        (u.phone == null ? "" : u.phone) + "," +
+                        (u.email == null ? "" : u.email) + "," +
+                        (u.photoPath == null ? "" : u.photoPath) + "," +
+                        (u.status == null ? "" : u.status) + "," +
+                        u.loginCount + "," +
+                        (u.lastLogin == null ? "" : u.lastLogin) + "," +
+                        (u.approvedBy == null ? "" : u.approvedBy) + "," +
+                        (u.registrationDate == null ? "" : u.registrationDate)
+                );
+                bw.newLine();
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public static String validateUser(String username, String password) {
+        try (BufferedReader br = new BufferedReader(new FileReader(USER_FILE))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String[] d = line.split(",", -1);
+                if (d.length >= 3 && d[0].equals(username) && d[1].equals(password)) {
+                    String status = "active";
+                    if (d.length > 8 && !d[8].isEmpty()) status = d[8];
+                    else if (d.length > 3 && !d[3].isEmpty()) status = d[3];
+                    if (status.equals("active")) {
+                        return d[2];
+                    }
+                }
+            }
+        } catch (IOException e) {
+        }
+        return null;
+    }
+
+    public static void logAudit(String user, String action, String target, String desc) {
+        try {
+            String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            String line = stamp + "," + user + "," + action + "," + target + "," + desc;
+            Files.write(new File(AUDIT_FILE).toPath(), (line + System.lineSeparator()).getBytes(), StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public static List<String> readLoginHistory() {
+        List<String> logs = new ArrayList<>();
+        try (BufferedReader br = new BufferedReader(new FileReader(AUDIT_FILE))) {
+            String line;
+            while ((line = br.readLine()) != null) logs.add(line);
+        } catch (IOException e) {}
+        return logs;
+    }
+}
+
+class GradientPanel extends JPanel {
+    private Color color1, color2;
+
+    public GradientPanel(Color c1, Color c2) {
+        this.color1 = c1;
+        this.color2 = c2;
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        Graphics2D g2d = (Graphics2D) g;
+        g2d.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        int w = getWidth();
+        int h = getHeight();
+        GradientPaint gp = new GradientPaint(0, 0, color1, 0, h, color2);
+        g2d.setPaint(gp);
+        g2d.fillRect(0, 0, w, h);
+    }
+}
+
+public class VisaProcessingSystemGUI extends JFrame {
+    private CardLayout cl;
+    private JPanel mainPanel;
+    private User currentUser;
+
+    private static final Color OFFICIAL_BLUE = new Color(0, 51, 102);
+    private static final Color OFFICIAL_GREEN = new Color(34, 139, 34);
+    private static final Color OFFICIAL_RED = new Color(178, 34, 34);
+    private static final Color LIGHT_BLUE = new Color(173, 216, 230);
+    private static final Color LIGHT_GRAY = new Color(245, 245, 245);
+    private static final Color GOLD_DARK = new Color(184, 134, 11);
+    private static final Color GOLD_LIGHT = new Color(255, 215, 0);
+    private static final Color VISA_BLUE = new Color(30, 66, 159);
+    private static final Color VISA_BORDER = new Color(183, 149, 77);
+
+    private String tempFirstName, tempMiddleName, tempLastName, tempPassport, tempNationality, tempVisaType;
+    private String tempPassportPhotoPath;
+
+    public VisaProcessingSystemGUI() {
+        setTitle("Official Visa Processing System");
+        setSize(1150, 820);
+        setDefaultCloseOperation(EXIT_ON_CLOSE);
+        setLocationRelativeTo(null);
+
+        FileHandler.init();
+
+        cl = new CardLayout();
+        mainPanel = new JPanel(cl);
+
+        JPanel loginPanel = createLoginPanel();
+        JPanel signupPanel = createSignupPanel();
+        JPanel applicantPanel = createApplicantPanel();
+        JPanel adminPanel = createAdminPanel();
+        JPanel superAdminPanel = createSuperAdminPanel();
+
+        mainPanel.add(loginPanel, "Login");
+        mainPanel.add(signupPanel, "Signup");
+        mainPanel.add(applicantPanel, "Applicant");
+        mainPanel.add(adminPanel, "Admin");
+        mainPanel.add(superAdminPanel, "SuperAdmin");
+
+        add(mainPanel);
+        setVisible(true);
+    }
+
+    private JPanel createLoginPanel() {
+        JPanel wrapper = new JPanel(new GridBagLayout());
+        wrapper.setBackground(LIGHT_BLUE);
+
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBackground(Color.WHITE);
+        p.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(OFFICIAL_BLUE, 3),
+                BorderFactory.createEmptyBorder(40, 50, 40, 50)
+        ));
+
+        JLabel title = new JLabel("VISA PORTAL LOGIN");
+        title.setFont(new Font("Segoe UI", Font.BOLD, 32));
+        title.setAlignmentX(Component.CENTER_ALIGNMENT);
+        title.setForeground(OFFICIAL_BLUE);
+
+        JLabel usernameLabel = new JLabel("Username (Email):");
+        usernameLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        usernameLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+
+        JTextField username = new JTextField(20);
+        username.setMaximumSize(new Dimension(350, 40));
+        username.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+
+        JLabel passwordLabel = new JLabel("Password:");
+        passwordLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        passwordLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+
+        JPasswordField password = new JPasswordField(20);
+        password.setMaximumSize(new Dimension(350, 40));
+        password.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+
+        JButton loginBtn = new JButton("LOGIN");
+        styleOfficialButton(loginBtn, OFFICIAL_BLUE, Color.WHITE);
+
+        JButton signupBtn = new JButton("NEW REGISTRATION");
+        styleOfficialButton(signupBtn, OFFICIAL_GREEN, Color.WHITE);
+
+        JButton exitBtn = new JButton("EXIT");
+        styleOfficialButton(exitBtn, OFFICIAL_RED, Color.WHITE);
+
+        p.add(title);
+        p.add(Box.createRigidArea(new Dimension(0, 35)));
+        p.add(usernameLabel);
+        p.add(Box.createRigidArea(new Dimension(0, 8)));
+        p.add(username);
+        p.add(Box.createRigidArea(new Dimension(0, 20)));
+        p.add(passwordLabel);
+        p.add(Box.createRigidArea(new Dimension(0, 8)));
+        p.add(password);
+        p.add(Box.createRigidArea(new Dimension(0, 30)));
+        p.add(loginBtn);
+        p.add(Box.createRigidArea(new Dimension(0, 12)));
+        p.add(signupBtn);
+        p.add(Box.createRigidArea(new Dimension(0, 12)));
+        p.add(exitBtn);
+
+        loginBtn.addActionListener(e -> {
+            String user = username.getText().trim();
+            String pass = new String(password.getPassword()).trim();
+
+            String role = FileHandler.validateUser(user, pass);
+            if (role == null) {
+                JOptionPane.showMessageDialog(this, "Invalid Credentials!", "Authentication Failed", JOptionPane.ERROR_MESSAGE);
+            } else {
+                currentUser = new User(user, pass, role);
+                List<User> users = FileHandler.readUsers();
+                for (User u : users) {
+                    if (u.username.equals(user)) {
+                        u.loginCount = u.loginCount + 1;
+                        u.lastLogin = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+                        break;
+                    }
+                }
+                FileHandler.updateUsers(users);
+                FileHandler.logAudit(currentUser.username, "LOGIN", "self", "Logged in");
+
+                if (role.equals("superadmin")) {
+                    cl.show(mainPanel, "SuperAdmin");
+                } else if (role.equals("admin")) {
+                    cl.show(mainPanel, "Admin");
+                } else {
+                    cl.show(mainPanel, "Applicant");
+                }
+            }
+        });
+
+        signupBtn.addActionListener(e -> cl.show(mainPanel, "Signup"));
+        exitBtn.addActionListener(e -> System.exit(0));
+
+        wrapper.add(p);
+        return wrapper;
+    }
+
+    // No-arg createDestinationTab: fixes signature mismatch
+    private JPanel createDestinationTab() {
+        JPanel cardPanel = new JPanel(new CardLayout());
+
+        JPanel destPanel = createDestinationPanel(cardPanel);
+        JPanel basicInfoPanel = createBasicInfoPanel(cardPanel);
+        JPanel documentUploadPanel = createDocumentUploadPanel(cardPanel);
+
+        cardPanel.add(destPanel, "Destination");
+        cardPanel.add(basicInfoPanel, "BasicInfo");
+        cardPanel.add(documentUploadPanel, "Documents");
+
+        return cardPanel;
+    }
+
+    private JPanel createSignupPanel() {
+        JPanel wrapper = new JPanel(new GridBagLayout());
+        wrapper.setBackground(LIGHT_BLUE);
+
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBackground(Color.WHITE);
+        p.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(OFFICIAL_BLUE, 3),
+                BorderFactory.createEmptyBorder(30, 40, 30, 40)
+        ));
+
+        JLabel title = new JLabel("USER REGISTRATION");
+        title.setFont(new Font("Segoe UI", Font.BOLD, 28));
+        title.setAlignmentX(Component.CENTER_ALIGNMENT);
+        title.setForeground(OFFICIAL_BLUE);
+
+        // New fields: First Name, Last Name, Phone, Email, Password, Upload Photo, Role
+        JLabel fnameLabel = new JLabel("First Name:");
+        fnameLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        fnameLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+        JTextField fnameField = new JTextField(20);
+        fnameField.setMaximumSize(new Dimension(350, 35));
+        fnameField.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+
+        JLabel lnameLabel = new JLabel("Last Name:");
+        lnameLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        lnameLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+        JTextField lnameField = new JTextField(20);
+        lnameField.setMaximumSize(new Dimension(350, 35));
+        lnameField.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+
+        JLabel phoneLabel = new JLabel("Phone Number:");
+        phoneLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        phoneLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+        JTextField phoneField = new JTextField(20);
+        phoneField.setMaximumSize(new Dimension(350, 35));
+        phoneField.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+
+        JLabel emailLabel = new JLabel("Email (will be your username):");
+        emailLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        emailLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+        JTextField emailField = new JTextField(20);
+        emailField.setMaximumSize(new Dimension(350, 35));
+        emailField.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+
+        JLabel passwordLabel = new JLabel("Password:");
+        passwordLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        passwordLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+
+        JPasswordField password = new JPasswordField(20);
+        password.setMaximumSize(new Dimension(350, 35));
+        password.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+
+        JLabel photoLabel = new JLabel("Profile Photo:");
+        photoLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        photoLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+
+        JLabel photoPreview = new JLabel("", JLabel.CENTER);
+        photoPreview.setPreferredSize(new Dimension(100, 100));
+        photoPreview.setBorder(BorderFactory.createLineBorder(new Color(200,200,200), 1));
+
+        JButton uploadPhotoBtn = new JButton("Upload Photo");
+        uploadPhotoBtn.setMaximumSize(new Dimension(200, 35));
+        uploadPhotoBtn.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        uploadPhotoBtn.setBackground(new Color(240,240,240));
+        uploadPhotoBtn.setFocusPainted(false);
+
+        final String[] selectedPhotoPath = {""};
+        uploadPhotoBtn.addActionListener(e -> {
+            JFileChooser fileChooser = new JFileChooser();
+            fileChooser.setDialogTitle("Select Profile Photo");
+            int result = fileChooser.showOpenDialog(this);
+            if (result == JFileChooser.APPROVE_OPTION) {
+                File selectedFile = fileChooser.getSelectedFile();
+                selectedPhotoPath[0] = selectedFile.getAbsolutePath();
+                try {
+                    BufferedImage img = ImageIO.read(selectedFile);
+                    if (img != null) {
+                        Image scaledImg = img.getScaledInstance(95, 95, Image.SCALE_SMOOTH);
+                        photoPreview.setIcon(new ImageIcon(scaledImg));
+                        photoPreview.setText("");
+                    } else {
+                        photoPreview.setIcon(null);
+                        photoPreview.setText("Preview N/A");
+                    }
+                } catch (IOException ex) {
+                    photoPreview.setIcon(null);
+                    photoPreview.setText("Preview N/A");
+                }
+            }
+        });
+
+        JLabel roleLabel = new JLabel("Role:");
+        roleLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+        roleLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+        String[] roles = {"applicant", "admin"};
+        JComboBox<String> roleBox = new JComboBox<>(roles);
+        roleBox.setMaximumSize(new Dimension(350, 35));
+        roleBox.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+
+        JButton registerBtn = new JButton("REGISTER");
+        styleOfficialButton(registerBtn, OFFICIAL_GREEN, Color.WHITE);
+
+        JButton backBtn = new JButton("BACK TO LOGIN");
+        styleOfficialButton(backBtn, new Color(100, 100, 100), Color.WHITE);
+
+        // assemble components
+        p.add(title);
+        p.add(Box.createRigidArea(new Dimension(0, 15)));
+
+        p.add(fnameLabel);
+        p.add(Box.createRigidArea(new Dimension(0, 5)));
+        p.add(fnameField);
+        p.add(Box.createRigidArea(new Dimension(0, 10)));
+
+        p.add(lnameLabel);
+        p.add(Box.createRigidArea(new Dimension(0, 5)));
+        p.add(lnameField);
+        p.add(Box.createRigidArea(new Dimension(0, 10)));
+
+        p.add(phoneLabel);
+        p.add(Box.createRigidArea(new Dimension(0, 5)));
+        p.add(phoneField);
+        p.add(Box.createRigidArea(new Dimension(0, 10)));
+
+        p.add(emailLabel);
+        p.add(Box.createRigidArea(new Dimension(0, 5)));
+        p.add(emailField);
+        p.add(Box.createRigidArea(new Dimension(0, 10)));
+
+        p.add(passwordLabel);
+        p.add(Box.createRigidArea(new Dimension(0, 5)));
+        p.add(password);
+        p.add(Box.createRigidArea(new Dimension(0, 12)));
+
+        p.add(photoLabel);
+        p.add(Box.createRigidArea(new Dimension(0, 5)));
+        JPanel photoRow = new JPanel();
+        photoRow.setBackground(Color.WHITE);
+        photoRow.add(uploadPhotoBtn);
+        photoRow.add(Box.createRigidArea(new Dimension(10,0)));
+        photoRow.add(photoPreview);
+        p.add(photoRow);
+        p.add(Box.createRigidArea(new Dimension(0, 12)));
+
+        p.add(roleLabel);
+        p.add(Box.createRigidArea(new Dimension(0, 5)));
+        p.add(roleBox);
+        p.add(Box.createRigidArea(new Dimension(0, 18)));
+
+        p.add(registerBtn);
+        p.add(Box.createRigidArea(new Dimension(0, 10)));
+        p.add(backBtn);
+
+        registerBtn.addActionListener(e -> {
+            String fn = fnameField.getText().trim();
+            String ln = lnameField.getText().trim();
+            String phone = phoneField.getText().trim();
+            String email = emailField.getText().trim();
+            String pass = new String(password.getPassword()).trim();
+            String role = roleBox.getSelectedItem().toString();
+            String photo = selectedPhotoPath[0];
+
+            if (fn.isEmpty() || ln.isEmpty() || phone.isEmpty() || email.isEmpty() || pass.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "Please fill all fields!", "Incomplete Information", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            // Save user using new FileHandler method (email used as username)
+            FileHandler.saveUser(email, pass, role, fn, ln, phone, email, photo, "pending");
+            JOptionPane.showMessageDialog(this, "Registration Successful!\nYou can now login after approval if required.", "Success", JOptionPane.INFORMATION_MESSAGE);
+            cl.show(mainPanel, "Login");
+        });
+
+        backBtn.addActionListener(e -> cl.show(mainPanel, "Login"));
+
+        wrapper.add(p);
+        return wrapper;
+    }
+
+    private JPanel createApplicantPanel() {
+        JPanel p = new JPanel(new BorderLayout(15, 15));
+        p.setBackground(LIGHT_GRAY);
+        p.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        JPanel headerPanel = new JPanel(new BorderLayout());
+        headerPanel.setBackground(OFFICIAL_BLUE);
+        headerPanel.setBorder(BorderFactory.createEmptyBorder(15, 20, 15, 20));
+
+        JLabel head = new JLabel("APPLICANT PORTAL - VISA APPLICATION", JLabel.CENTER);
+        head.setFont(new Font("Segoe UI", Font.BOLD, 26));
+        head.setForeground(Color.WHITE);
+
+        JButton backBtn = new JButton("LOGOUT");
+        styleOfficialButton(backBtn, OFFICIAL_RED, Color.WHITE);
+        backBtn.setPreferredSize(new Dimension(120, 40));
+
+        headerPanel.add(head, BorderLayout.CENTER);
+        headerPanel.add(backBtn, BorderLayout.EAST);
+
+        JTabbedPane tabbedPane = new JTabbedPane();
+        tabbedPane.setFont(new Font("Segoe UI", Font.BOLD, 15));
+
+        tabbedPane.addTab("Apply for Visa", createDestinationTab());
+        tabbedPane.addTab("Check Status", createStatusCheckTab());
+
+        backBtn.addActionListener(e -> {
+            if (currentUser != null) FileHandler.logAudit(currentUser.username, "LOGOUT", "self", "Applicant logged out");
+            cl.show(mainPanel, "Login");
+        });
+
+        p.add(headerPanel, BorderLayout.NORTH);
+        p.add(tabbedPane, BorderLayout.CENTER);
+        return p;
+    }
+
+    private JPanel createDestinationPanel(JPanel cardPanel) {
+        JPanel p = new JPanel(new GridBagLayout());
+        p.setBackground(Color.WHITE);
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(10, 20, 10, 20);
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+
+        String[] countries = {
+                "United States (US)", "United Kingdom (UK)", "France (FR)", "Germany (DE)", "China (CN)",
+                "Japan (JP)", "South Korea (KR)", "Brazil (BR)", "Canada (CA)", "Russia (RU)",
+                "Australia (AU)", "Italy (IT)", "South Africa (ZA)", "Mexico (MX)", "United Arab Emirates (AE)"
+        };
+
+        JLabel destLabel = new JLabel("Select Destination:");
+        destLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
+
+        JComboBox<String> destBox = new JComboBox<>(countries);
+        destBox.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+        destBox.setPreferredSize(new Dimension(350, 40));
+
+        JLabel depLabel = new JLabel("Date of Departure:");
+        depLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
+        JButton depDateBtn = createCalendarButton();
+
+        JLabel retLabel = new JLabel("Date of Return:");
+        retLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
+        JButton retDateBtn = createCalendarButton();
+
+        gbc.gridx = 0; gbc.gridy = 0;
+        p.add(destLabel, gbc);
+        gbc.gridx = 1;
+        p.add(destBox, gbc);
+
+        gbc.gridx = 0; gbc.gridy = 1;
+        p.add(depLabel, gbc);
+        gbc.gridx = 1;
+        p.add(depDateBtn, gbc);
+
+        gbc.gridx = 0; gbc.gridy = 2;
+        p.add(retLabel, gbc);
+        gbc.gridx = 1;
+        p.add(retDateBtn, gbc);
+
+        gbc.gridx = 0; gbc.gridy = 3; gbc.gridwidth = 2;
+        JPanel searchInfoPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 20, 10));
+        searchInfoPanel.setBackground(Color.WHITE);
+        searchInfoPanel.setBorder(BorderFactory.createEmptyBorder(10, 0, 10, 0));
+
+        JLabel recentLabel = new JLabel("Recent Search:");
+        recentLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        recentLabel.setForeground(OFFICIAL_BLUE);
+
+        JLabel recentValue = new JLabel("Japan (JP), Canada (CA)");
+        recentValue.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        recentValue.setForeground(new Color(80, 80, 80));
+
+        JLabel separator = new JLabel("|");
+        separator.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        separator.setForeground(new Color(150, 150, 150));
+
+        JLabel topLabel = new JLabel("Top Search:");
+        topLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        topLabel.setForeground(OFFICIAL_BLUE);
+
+        JLabel topValue = new JLabel("United States (US), United Kingdom (UK)");
+        topValue.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        topValue.setForeground(new Color(80, 80, 80));
+
+        searchInfoPanel.add(recentLabel);
+        searchInfoPanel.add(recentValue);
+        searchInfoPanel.add(Box.createHorizontalStrut(15));
+        searchInfoPanel.add(separator);
+        searchInfoPanel.add(Box.createHorizontalStrut(15));
+        searchInfoPanel.add(topLabel);
+        searchInfoPanel.add(topValue);
+
+        p.add(searchInfoPanel, gbc);
+
+        gbc.gridx = 0; gbc.gridy = 4; gbc.gridwidth = 2;
+        gbc.insets = new Insets(20, 20, 10, 20);
+        JButton searchBtn = new JButton("SEARCH");
+        searchBtn.setBackground(OFFICIAL_GREEN);
+        searchBtn.setForeground(Color.WHITE);
+        searchBtn.setFont(new Font("Segoe UI", Font.BOLD, 18));
+        searchBtn.setPreferredSize(new Dimension(400, 50));
+        searchBtn.setFocusPainted(false);
+        searchBtn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        searchBtn.setBorder(BorderFactory.createEmptyBorder(12, 30, 12, 30));
+        p.add(searchBtn, gbc);
+
+        searchBtn.addActionListener(e -> {
+            CardLayout c = (CardLayout) cardPanel.getLayout();
+            c.show(cardPanel, "BasicInfo");
+        });
+
+        return p;
+    }
+
+    private JPanel createBasicInfoPanel(JPanel cardPanel) {
+        JPanel panel = new JPanel(new BorderLayout(10, 10));
+        panel.setBackground(Color.WHITE);
+        panel.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        JLabel heading = new JLabel("STEP 1: Personal Information", JLabel.CENTER);
+        heading.setFont(new Font("Segoe UI", Font.BOLD, 22));
+        heading.setForeground(OFFICIAL_BLUE);
+        heading.setBorder(BorderFactory.createEmptyBorder(0, 0, 20, 0));
+
+        JPanel formPanel = new JPanel(new GridLayout(6, 2, 15, 15));
+        formPanel.setBackground(Color.WHITE);
+        formPanel.setBorder(BorderFactory.createEmptyBorder(20, 50, 20, 50));
+
+        JTextField firstName = new JTextField();
+        firstName.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+        firstName.setPreferredSize(new Dimension(300, 35));
+
+        JTextField middleName = new JTextField();
+        middleName.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+        middleName.setPreferredSize(new Dimension(300, 35));
+
+        JTextField lastName = new JTextField();
+        lastName.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+        lastName.setPreferredSize(new Dimension(300, 35));
+
+        JTextField passportNo = new JTextField();
+        passportNo.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+        passportNo.setPreferredSize(new Dimension(300, 35));
+
+        JTextField nationality = new JTextField();
+        nationality.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+        nationality.setPreferredSize(new Dimension(300, 35));
+
+        String[] visaTypes = {"Tourist", "Student", "Work", "Business", "Transit", "Dependent"};
+        JComboBox<String> visaTypeBox = new JComboBox<>(visaTypes);
+        visaTypeBox.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+        visaTypeBox.setPreferredSize(new Dimension(300, 35));
+
+        JLabel[] labels = {
+                new JLabel("First Name:"),
+                new JLabel("Middle Name:"),
+                new JLabel("Last Name:"),
+                new JLabel("Passport Number:"),
+                new JLabel("Nationality:"),
+                new JLabel("Visa Type:")
+        };
+
+        for (JLabel label : labels) label.setFont(new Font("Segoe UI", Font.BOLD, 15));
+
+        formPanel.add(labels[0]); formPanel.add(firstName);
+        formPanel.add(labels[1]); formPanel.add(middleName);
+        formPanel.add(labels[2]); formPanel.add(lastName);
+        formPanel.add(labels[3]); formPanel.add(passportNo);
+        formPanel.add(labels[4]); formPanel.add(nationality);
+        formPanel.add(labels[5]); formPanel.add(visaTypeBox);
+
+        JButton continueBtn = new JButton("CONTINUE");
+        styleOfficialButton(continueBtn, OFFICIAL_GREEN, Color.WHITE);
+        continueBtn.setPreferredSize(new Dimension(250, 50));
+
+        continueBtn.addActionListener(e -> {
+            if (firstName.getText().trim().isEmpty() || lastName.getText().trim().isEmpty() || passportNo.getText().trim().isEmpty()) {
+                JOptionPane.showMessageDialog(this, "Please fill all mandatory fields!", "Incomplete Form", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            tempFirstName = firstName.getText().trim();
+            tempMiddleName = middleName.getText().trim();
+            tempLastName = lastName.getText().trim();
+            tempPassport = passportNo.getText().trim();
+            tempNationality = nationality.getText().trim();
+            tempVisaType = visaTypeBox.getSelectedItem().toString();
+
+            CardLayout c = (CardLayout) cardPanel.getLayout();
+            c.show(cardPanel, "Documents");
+        });
+
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        buttonPanel.setBackground(Color.WHITE);
+        buttonPanel.add(continueBtn);
+
+        panel.add(heading, BorderLayout.NORTH);
+        panel.add(formPanel, BorderLayout.CENTER);
+        panel.add(buttonPanel, BorderLayout.SOUTH);
+
+        return panel;
+    }
+
+    private JPanel createDocumentUploadPanel(JPanel cardPanel) {
+        JPanel panel = new JPanel(new BorderLayout(10, 10));
+        panel.setBackground(Color.WHITE);
+        panel.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        JLabel heading = new JLabel("STEP 2: Document Upload", JLabel.CENTER);
+        heading.setFont(new Font("Segoe UI", Font.BOLD, 22));
+        heading.setForeground(OFFICIAL_BLUE);
+        heading.setBorder(BorderFactory.createEmptyBorder(0, 0, 15, 0));
+
+        JPanel formPanel = new JPanel(new GridLayout(5, 3, 10, 15));
+        formPanel.setBackground(Color.WHITE);
+        formPanel.setBorder(BorderFactory.createEmptyBorder(10, 30, 10, 30));
+
+        JLabel[] previewLabels = new JLabel[5];
+        JButton[] uploadButtons = new JButton[5];
+
+        String[] docNames = {
+                "Passport Size Photo:",
+                "Passport First Page:",
+                "Passport Last Page:",
+                "Voter ID Photo:",
+                "Signature:"
+        };
+
+        for (int i = 0; i < 5; i++) {
+            JLabel docLabel = new JLabel(docNames[i]);
+            docLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+
+            previewLabels[i] = new JLabel("", JLabel.CENTER);
+            previewLabels[i].setPreferredSize(new Dimension(80, 80));
+            previewLabels[i].setBorder(BorderFactory.createLineBorder(new Color(200, 200, 200), 1));
+
+            uploadButtons[i] = createUploadButtonWithPreview(previewLabels, i);
+
+            formPanel.add(docLabel);
+            formPanel.add(uploadButtons[i]);
+            formPanel.add(previewLabels[i]);
+        }
+
+        JButton submitBtn = new JButton("SUBMIT APPLICATION");
+        styleOfficialButton(submitBtn, OFFICIAL_BLUE, Color.WHITE);
+        submitBtn.setPreferredSize(new Dimension(250, 50));
+
+        final JButton[] finalUploadButtons = uploadButtons;
+        submitBtn.addActionListener(e -> {
+            String id = "VISA" + (System.currentTimeMillis() % 1000000);
+            Applicant a = new Applicant(id, tempFirstName, tempMiddleName, tempLastName, tempPassport, tempNationality, tempVisaType);
+            a.passportPhoto = finalUploadButtons[0].getText();
+            a.passportFirstPage = finalUploadButtons[1].getText();
+            a.passportLastPage = finalUploadButtons[2].getText();
+            a.voterIdPhoto = finalUploadButtons[3].getText();
+            a.signaturePhoto = finalUploadButtons[4].getText();
+
+            tempPassportPhotoPath = a.passportPhoto;
+
+            showUPIPaymentDialog(a);
+        });
+
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        buttonPanel.setBackground(Color.WHITE);
+        buttonPanel.add(submitBtn);
+
+        panel.add(heading, BorderLayout.NORTH);
+        panel.add(formPanel, BorderLayout.CENTER);
+        panel.add(buttonPanel, BorderLayout.SOUTH);
+
+        return panel;
+    }
+
+    private void showUPIPaymentDialog(Applicant a) {
+        JDialog paymentDialog = new JDialog(this, "Payment Gateway - BHIM UPI", true);
+        paymentDialog.setSize(600, 600);
+        paymentDialog.setLocationRelativeTo(this);
+        paymentDialog.setLayout(new BorderLayout());
+
+        JPanel bgPanel = new JPanel(new GridBagLayout());
+        bgPanel.setBackground(new Color(248, 248, 255));
+
+        JPanel paymentPanel = new JPanel();
+        paymentPanel.setLayout(new BoxLayout(paymentPanel, BoxLayout.Y_AXIS));
+        paymentPanel.setBackground(Color.WHITE);
+        paymentPanel.setPreferredSize(new Dimension(500, 500));
+        paymentPanel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(OFFICIAL_BLUE, 3),
+                BorderFactory.createEmptyBorder(30, 40, 30, 40)
+        ));
+
+        JLabel bhimLogo = new JLabel("BHIM UPI PAYMENT", JLabel.CENTER);
+        bhimLogo.setFont(new Font("Arial", Font.BOLD, 28));
+        bhimLogo.setForeground(OFFICIAL_BLUE);
+        bhimLogo.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JLabel feeLabel = new JLabel("Processing Fee: ₹" + Applicant.getFee(a.visaType), JLabel.CENTER);
+        feeLabel.setFont(new Font("Segoe UI", Font.BOLD, 22));
+        feeLabel.setForeground(OFFICIAL_GREEN);
+        feeLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JLabel visaTypeLabel = new JLabel("Visa Type: " + a.visaType, JLabel.CENTER);
+        visaTypeLabel.setFont(new Font("Segoe UI", Font.PLAIN, 16));
+        visaTypeLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JLabel instructionLabel = new JLabel("<html><center>Enter your UPI ID to receive<br>payment collection request</center></html>", JLabel.CENTER);
+        instructionLabel.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        instructionLabel.setForeground(new Color(80, 80, 80));
+        instructionLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JLabel upiLabel = new JLabel("Enter UPI ID:");
+        upiLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+        upiLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JTextField upiField = new JTextField(20);
+        upiField.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+        upiField.setMaximumSize(new Dimension(350, 40));
+        upiField.setAlignmentX(Component.CENTER_ALIGNMENT);
+        upiField.setText("yourname@upi");
+
+        JLabel statusLabel = new JLabel("", JLabel.CENTER);
+        statusLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        statusLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JButton sendRequestBtn = new JButton("SEND PAYMENT REQUEST");
+        styleOfficialButton(sendRequestBtn, OFFICIAL_GREEN, Color.WHITE);
+        sendRequestBtn.setPreferredSize(new Dimension(250, 45));
+        sendRequestBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JButton cancelBtn = new JButton("CANCEL");
+        styleOfficialButton(cancelBtn, OFFICIAL_RED, Color.WHITE);
+        cancelBtn.setPreferredSize(new Dimension(250, 45));
+        cancelBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        sendRequestBtn.addActionListener(e -> {
+            String upiId = upiField.getText().trim();
+            if (upiId.isEmpty() || !upiId.contains("@")) {
+                JOptionPane.showMessageDialog(paymentDialog, "Please enter valid UPI ID!", "Invalid UPI ID", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            sendRequestBtn.setEnabled(false);
+            upiField.setEnabled(false);
+
+            statusLabel.setText("Sending payment request to " + upiId + "...");
+            statusLabel.setForeground(new Color(255, 140, 0));
+
+            new Thread(() -> {
+                try {
+                    Thread.sleep(2000);
+
+                    SwingUtilities.invokeLater(() -> {
+                        statusLabel.setText("Waiting for approval...");
+                        statusLabel.setForeground(OFFICIAL_BLUE);
+                    });
+
+                    Thread.sleep(3000);
+
+                    int userApproval = JOptionPane.showConfirmDialog(
+                            paymentDialog,
+                            "Payment Request of ₹" + Applicant.getFee(a.visaType) + "\nFrom: Visa Processing Portal\nApprove payment?",
+                            "UPI Payment Approval",
+                            JOptionPane.YES_NO_OPTION,
+                            JOptionPane.QUESTION_MESSAGE
+                    );
+
+                    if (userApproval == JOptionPane.YES_OPTION) {
+                        SwingUtilities.invokeLater(() -> {
+                            statusLabel.setText("Processing payment...");
+                            statusLabel.setForeground(OFFICIAL_GREEN);
+                        });
+
+                        Thread.sleep(2000);
+
+                        String transactionId = "TXN" + System.currentTimeMillis() % 1000000000;
+                        a.paymentDone = true;
+                        a.transactionId = transactionId;
+                        FileHandler.saveApplicant(a);
+
+                        SwingUtilities.invokeLater(() -> {
+                            paymentDialog.dispose();
+                            showConfirmationCard(a);
+                        });
+                    } else {
+                        SwingUtilities.invokeLater(() -> {
+                            statusLabel.setText("Payment declined by user");
+                            statusLabel.setForeground(OFFICIAL_RED);
+                            sendRequestBtn.setEnabled(true);
+                            upiField.setEnabled(true);
+                        });
+                    }
+
+                } catch (InterruptedException ex) {
+                    ex.printStackTrace();
+                }
+            }).start();
+        });
+
+        cancelBtn.addActionListener(e -> paymentDialog.dispose());
+
+        paymentPanel.add(bhimLogo);
+        paymentPanel.add(Box.createRigidArea(new Dimension(0, 10)));
+        paymentPanel.add(feeLabel);
+        paymentPanel.add(Box.createRigidArea(new Dimension(0, 5)));
+        paymentPanel.add(visaTypeLabel);
+        paymentPanel.add(Box.createRigidArea(new Dimension(0, 20)));
+        paymentPanel.add(instructionLabel);
+        paymentPanel.add(Box.createRigidArea(new Dimension(0, 20)));
+        paymentPanel.add(upiLabel);
+        paymentPanel.add(Box.createRigidArea(new Dimension(0, 10)));
+        paymentPanel.add(upiField);
+        paymentPanel.add(Box.createRigidArea(new Dimension(0, 20)));
+        paymentPanel.add(statusLabel);
+        paymentPanel.add(Box.createRigidArea(new Dimension(0, 20)));
+        paymentPanel.add(sendRequestBtn);
+        paymentPanel.add(Box.createRigidArea(new Dimension(0, 10)));
+        paymentPanel.add(cancelBtn);
+
+        bgPanel.add(paymentPanel);
+        paymentDialog.add(bgPanel);
+        paymentDialog.setVisible(true);
+    }
+
+    private void showConfirmationCard(Applicant a) {
+        JDialog confirmDialog = new JDialog(this, "Application Submitted", true);
+        confirmDialog.setSize(700, 650);
+        confirmDialog.setLocationRelativeTo(this);
+        confirmDialog.setLayout(new BorderLayout());
+
+        JPanel bgPanel = new JPanel(new GridBagLayout());
+        bgPanel.setBackground(new Color(240, 248, 255));
+
+        GradientPanel cardPanel = new GradientPanel(GOLD_DARK, GOLD_LIGHT);
+        cardPanel.setLayout(new BorderLayout(20, 20));
+        cardPanel.setPreferredSize(new Dimension(600, 550));
+        cardPanel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(139, 69, 19), 4),
+                BorderFactory.createEmptyBorder(30, 40, 30, 40)
+        ));
+
+        JLabel photoLabel = new JLabel("", JLabel.CENTER);
+        photoLabel.setPreferredSize(new Dimension(120, 120));
+        photoLabel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(Color.WHITE, 3),
+                BorderFactory.createLineBorder(new Color(139, 69, 19), 2)
+        ));
+
+        if (a.passportPhoto != null && !a.passportPhoto.equals("Choose File")) {
+            try {
+                File photoFile = new File(a.passportPhoto);
+                if (photoFile.exists()) {
+                    BufferedImage img = ImageIO.read(photoFile);
+                    if (img != null) {
+                        Image scaledImg = img.getScaledInstance(115, 115, Image.SCALE_SMOOTH);
+                        photoLabel.setIcon(new ImageIcon(scaledImg));
+                    }
+                }
+            } catch (IOException ex) {
+                // ignore
+            }
+        }
+
+        JLabel successTitle = new JLabel("VISA APPLICATION SUBMITTED", JLabel.CENTER);
+        successTitle.setFont(new Font("Segoe UI", Font.BOLD, 26));
+        successTitle.setForeground(Color.WHITE);
+
+        JPanel topPanel = new JPanel(new BorderLayout(10, 10));
+        topPanel.setOpaque(false);
+        topPanel.add(photoLabel, BorderLayout.NORTH);
+        topPanel.add(successTitle, BorderLayout.CENTER);
+
+        JPanel detailsPanel = new JPanel();
+        detailsPanel.setLayout(new BoxLayout(detailsPanel, BoxLayout.Y_AXIS));
+        detailsPanel.setOpaque(false);
+        detailsPanel.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        String[][] details = {
+                {"Application ID:", a.appId},
+                {"Name:", a.firstName + " " + a.middleName + " " + a.lastName},
+                {"Passport Number:", a.passportNo},
+                {"Nationality:", a.nationality},
+                {"Visa Type:", a.visaType},
+                {"Processing Fee:", "₹" + Applicant.getFee(a.visaType)},
+                {"Transaction ID:", a.transactionId},
+                {"Processing Time:", a.processingTime},
+                {"Status:", a.status}
+        };
+
+        for (String[] detail : details) {
+            JPanel rowPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
+            rowPanel.setOpaque(false);
+
+            JLabel keyLabel = new JLabel(detail[0]);
+            keyLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+            keyLabel.setForeground(new Color(139, 69, 19));
+            keyLabel.setPreferredSize(new Dimension(160, 25));
+
+            JLabel valueLabel = new JLabel(detail[1]);
+            valueLabel.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+            valueLabel.setForeground(Color.WHITE);
+
+            rowPanel.add(keyLabel);
+            rowPanel.add(valueLabel);
+            detailsPanel.add(rowPanel);
+        }
+
+        JLabel noteLabel = new JLabel("<html><center>Keep your Application ID safe!<br>You will need it to track your application status.</center></html>", JLabel.CENTER);
+        noteLabel.setFont(new Font("Segoe UI", Font.ITALIC, 13));
+        noteLabel.setForeground(Color.WHITE);
+        noteLabel.setBorder(BorderFactory.createEmptyBorder(15, 0, 0, 0));
+
+        JButton okBtn = new JButton("OK");
+        styleOfficialButton(okBtn, new Color(139, 69, 19), Color.WHITE);
+        okBtn.setPreferredSize(new Dimension(150, 45));
+        okBtn.addActionListener(e -> confirmDialog.dispose());
+
+        JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        btnPanel.setOpaque(false);
+        btnPanel.add(okBtn);
+
+        cardPanel.add(topPanel, BorderLayout.NORTH);
+        cardPanel.add(detailsPanel, BorderLayout.CENTER);
+
+        JPanel bottomPanel = new JPanel(new BorderLayout());
+        bottomPanel.setOpaque(false);
+        bottomPanel.add(noteLabel, BorderLayout.NORTH);
+        bottomPanel.add(btnPanel, BorderLayout.CENTER);
+
+        cardPanel.add(bottomPanel, BorderLayout.SOUTH);
+
+        bgPanel.add(cardPanel);
+        confirmDialog.add(bgPanel);
+        confirmDialog.setVisible(true);
+    }
+
+    private void showVisaStampDialog(Applicant a) {
+        JDialog visaDialog = new JDialog(this, "Visa Status", true);
+        visaDialog.setSize(750, 750);
+        visaDialog.setLocationRelativeTo(this);
+        visaDialog.setLayout(new BorderLayout());
+
+        JPanel bgPanel = new JPanel(new GridBagLayout());
+        bgPanel.setBackground(new Color(248, 248, 248));
+
+        JPanel stampPanel = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D g2d = (Graphics2D) g;
+                g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+                g2d.setColor(VISA_BLUE);
+                g2d.fillRect(0, 0, getWidth(), 80);
+
+                g2d.setColor(VISA_BORDER);
+                g2d.setStroke(new BasicStroke(8));
+                g2d.drawRect(4, 4, getWidth() - 8, getHeight() - 8);
+
+                g2d.setColor(new Color(240, 240, 255));
+                g2d.fillRect(0, 80, getWidth(), getHeight() - 80);
+            }
+        };
+        stampPanel.setLayout(new BorderLayout(20, 20));
+        stampPanel.setPreferredSize(new Dimension(650, 650));
+        stampPanel.setBorder(BorderFactory.createEmptyBorder(20, 30, 30, 30));
+
+        JPanel headerPanel = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        headerPanel.setOpaque(false);
+        JLabel visaStampLabel = new JLabel("VISA STAMP");
+        visaStampLabel.setFont(new Font("Arial", Font.BOLD, 36));
+        visaStampLabel.setForeground(Color.WHITE);
+        headerPanel.add(visaStampLabel);
+
+        JPanel photoPanel = new JPanel(new BorderLayout());
+        photoPanel.setOpaque(false);
+        photoPanel.setBorder(BorderFactory.createEmptyBorder(10, 0, 10, 0));
+
+        JLabel photoLabel = new JLabel("", JLabel.CENTER);
+        photoLabel.setPreferredSize(new Dimension(140, 140));
+        photoLabel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(VISA_BORDER, 3),
+                BorderFactory.createLineBorder(Color.WHITE, 2)
+        ));
+
+        if (a.passportPhoto != null && !a.passportPhoto.equals("Choose File")) {
+            try {
+                File photoFile = new File(a.passportPhoto);
+                if (photoFile.exists()) {
+                    BufferedImage img = ImageIO.read(photoFile);
+                    if (img != null) {
+                        Image scaledImg = img.getScaledInstance(135, 135, Image.SCALE_SMOOTH);
+                        photoLabel.setIcon(new ImageIcon(scaledImg));
+                    }
+                }
+            } catch (IOException ex) {
+                // ignore
+            }
+        }
+        photoPanel.add(photoLabel, BorderLayout.CENTER);
+
+        JPanel detailsPanel = new JPanel();
+        detailsPanel.setLayout(new BoxLayout(detailsPanel, BoxLayout.Y_AXIS));
+        detailsPanel.setOpaque(false);
+        detailsPanel.setBorder(BorderFactory.createEmptyBorder(20, 30, 20, 30));
+
+        String[][] details = {
+                {"Application ID:", a.appId},
+                {"Full Name:", a.firstName + " " + a.middleName + " " + a.lastName},
+                {"Passport No:", a.passportNo},
+                {"Nationality:", a.nationality},
+                {"Visa Type:", a.visaType},
+                {"Payment Status:", a.paymentDone ? "Completed" : "Pending"},
+                {"Transaction ID:", a.transactionId.isEmpty() ? "N/A" : a.transactionId},
+                {"Biometric Status:", a.biometricStatus},
+                {"Interview Status:", a.interviewStatus},
+                {"Processing Time:", a.processingTime},
+                {"Current Status:", a.status}
+        };
+
+        for (String[] detail : details) {
+            JPanel rowPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 3));
+            rowPanel.setOpaque(false);
+
+            JLabel keyLabel = new JLabel(detail[0]);
+            keyLabel.setFont(new Font("Arial", Font.BOLD, 14));
+            keyLabel.setForeground(VISA_BLUE);
+            keyLabel.setPreferredSize(new Dimension(160, 25));
+
+            JLabel valueLabel = new JLabel(detail[1]);
+            valueLabel.setFont(new Font("Arial", Font.PLAIN, 14));
+            valueLabel.setForeground(new Color(40, 40, 40));
+
+            rowPanel.add(keyLabel);
+            rowPanel.add(valueLabel);
+            detailsPanel.add(rowPanel);
+        }
+
+        JButton closeBtn = new JButton("CLOSE");
+        styleOfficialButton(closeBtn, VISA_BLUE, Color.WHITE);
+        closeBtn.setPreferredSize(new Dimension(150, 45));
+        closeBtn.addActionListener(e -> visaDialog.dispose());
+
+        JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        btnPanel.setOpaque(false);
+        btnPanel.add(closeBtn);
+
+        JPanel centerPanel = new JPanel(new BorderLayout());
+        centerPanel.setOpaque(false);
+        centerPanel.add(photoPanel, BorderLayout.NORTH);
+        centerPanel.add(detailsPanel, BorderLayout.CENTER);
+
+        stampPanel.add(headerPanel, BorderLayout.NORTH);
+        stampPanel.add(centerPanel, BorderLayout.CENTER);
+        stampPanel.add(btnPanel, BorderLayout.SOUTH);
+
+        bgPanel.add(stampPanel);
+        visaDialog.add(bgPanel);
+        visaDialog.setVisible(true);
+    }
+
+    private JButton createUploadButtonWithPreview(JLabel[] previewLabels, final int index) {
+        JButton btn = new JButton("Choose File");
+        btn.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        btn.setPreferredSize(new Dimension(200, 35));
+        btn.setBackground(new Color(240, 240, 240));
+        btn.setFocusPainted(false);
+        btn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        btn.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(180, 180, 180), 1),
+                BorderFactory.createEmptyBorder(5, 10, 5, 10)
+        ));
+
+        btn.addActionListener(e -> {
+            JFileChooser fileChooser = new JFileChooser();
+            fileChooser.setDialogTitle("Select Image");
+            int result = fileChooser.showOpenDialog(this);
+            if (result == JFileChooser.APPROVE_OPTION) {
+                File selectedFile = fileChooser.getSelectedFile();
+                String filePath = selectedFile.getAbsolutePath();
+                btn.setText(filePath);
+                btn.setBackground(new Color(220, 255, 220));
+
+                try {
+                    BufferedImage img = ImageIO.read(selectedFile);
+                    if (img != null) {
+                        Image scaledImg = img.getScaledInstance(75, 75, Image.SCALE_SMOOTH);
+                        previewLabels[index].setIcon(new ImageIcon(scaledImg));
+                        previewLabels[index].setText("");
+                    }
+                } catch (IOException ex) {
+                    previewLabels[index].setText("Preview N/A");
+                }
+            }
+        });
+
+        return btn;
+    }
+
+    private JButton createCalendarButton() {
+        JButton btn = new JButton("Select Date");
+        btn.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        btn.setPreferredSize(new Dimension(350, 35));
+        btn.setBackground(Color.WHITE);
+        btn.setForeground(new Color(60, 60, 60));
+        btn.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(180, 180, 180), 1),
+                BorderFactory.createEmptyBorder(5, 10, 5, 10)
+        ));
+        btn.setFocusPainted(false);
+        btn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        btn.setHorizontalAlignment(SwingConstants.LEFT);
+
+        btn.addActionListener(e -> {
+            String selectedDate = showCalendarDialog(this);
+            if (selectedDate != null) {
+                btn.setText(selectedDate);
+            }
+        });
+
+        return btn;
+    }
+
+    private String showCalendarDialog(JFrame parent) {
+        JDialog dialog = new JDialog(parent, "Select Date", true);
+        dialog.setLayout(new BorderLayout(10, 10));
+        dialog.setSize(400, 350);
+        dialog.setLocationRelativeTo(parent);
+
+        JPanel calPanel = new JPanel(new GridLayout(7, 7, 5, 5));
+        calPanel.setBackground(Color.WHITE);
+        calPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        JPanel topPanel = new JPanel(new FlowLayout());
+        topPanel.setBackground(OFFICIAL_BLUE);
+        topPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        String[] months = {"January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December"};
+        JComboBox<String> monthBox = new JComboBox<>(months);
+        monthBox.setSelectedIndex(0);
+        monthBox.setFont(new Font("Segoe UI", Font.BOLD, 13));
+
+        JComboBox<Integer> yearBox = new JComboBox<>();
+        for (int i = 2025; i <= 2030; i++) yearBox.addItem(i);
+        yearBox.setFont(new Font("Segoe UI", Font.BOLD, 13));
+
+        JLabel monthLabel = new JLabel("Month:");
+        monthLabel.setForeground(Color.WHITE);
+        monthLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
+
+        JLabel yearLabel = new JLabel("Year:");
+        yearLabel.setForeground(Color.WHITE);
+        yearLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
+
+        topPanel.add(monthLabel);
+        topPanel.add(monthBox);
+        topPanel.add(Box.createHorizontalStrut(15));
+        topPanel.add(yearLabel);
+        topPanel.add(yearBox);
+
+        String[] days = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+        for (String day : days) {
+            JLabel dayLabel = new JLabel(day, SwingConstants.CENTER);
+            dayLabel.setFont(new Font("Segoe UI", Font.BOLD, 12));
+            dayLabel.setForeground(OFFICIAL_BLUE);
+            calPanel.add(dayLabel);
+        }
+
+        final String[] selectedDate = {null};
+        for (int i = 1; i <= 31; i++) {
+            JButton dateBtn = new JButton(String.valueOf(i));
+            dateBtn.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+            dateBtn.setBackground(Color.WHITE);
+            dateBtn.setFocusPainted(false);
+            dateBtn.setBorder(BorderFactory.createLineBorder(new Color(200, 200, 200), 1));
+            dateBtn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+
+            final int day = i;
+            dateBtn.addActionListener(e -> {
+                String month = monthBox.getSelectedItem().toString();
+                int year = (Integer) yearBox.getSelectedItem();
+                selectedDate[0] = String.format("%02d %s %d", day, month, year);
+                dialog.dispose();
+            });
+
+            dateBtn.addMouseListener(new MouseAdapter() {
+                public void mouseEntered(MouseEvent e) { dateBtn.setBackground(LIGHT_BLUE); }
+                public void mouseExited(MouseEvent e) { dateBtn.setBackground(Color.WHITE); }
+            });
+
+            calPanel.add(dateBtn);
+        }
+
+        for (int i = 0; i < 4; i++) calPanel.add(new JLabel(""));
+
+        JButton cancelBtn = new JButton("Cancel");
+        cancelBtn.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        cancelBtn.setBackground(OFFICIAL_RED);
+        cancelBtn.setForeground(Color.WHITE);
+        cancelBtn.setFocusPainted(false);
+        cancelBtn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        cancelBtn.addActionListener(e -> dialog.dispose());
+
+        JPanel bottomPanel = new JPanel();
+        bottomPanel.setBackground(Color.WHITE);
+        bottomPanel.add(cancelBtn);
+
+        dialog.add(topPanel, BorderLayout.NORTH);
+        dialog.add(calPanel, BorderLayout.CENTER);
+        dialog.add(bottomPanel, BorderLayout.SOUTH);
+
+        dialog.setVisible(true);
+        return selectedDate[0];
+    }
+
+    private JPanel createStatusCheckTab() {
+        JPanel panel = new JPanel(new BorderLayout(15, 15));
+        panel.setBackground(Color.WHITE);
+        panel.setBorder(BorderFactory.createEmptyBorder(30, 30, 30, 30));
+
+        JPanel searchPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 15, 15));
+        searchPanel.setBackground(Color.WHITE);
+
+        JLabel label = new JLabel("Enter Application ID:");
+        label.setFont(new Font("Segoe UI", Font.BOLD, 16));
+
+        JTextField appIdField = new JTextField(20);
+        appIdField.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+        appIdField.setPreferredSize(new Dimension(250, 35));
+
+        JButton checkBtn = new JButton("CHECK STATUS");
+        styleOfficialButton(checkBtn, OFFICIAL_BLUE, Color.WHITE);
+        checkBtn.setPreferredSize(new Dimension(180, 40));
+
+        searchPanel.add(label);
+        searchPanel.add(appIdField);
+        searchPanel.add(checkBtn);
+
+        checkBtn.addActionListener(e -> {
+            String id = appIdField.getText().trim();
+            if (id.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "Please enter Application ID!", "Missing ID", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            List<Applicant> list = FileHandler.readApplicants();
+            boolean found = false;
+            for (Applicant a : list) {
+                if (a.appId.equalsIgnoreCase(id)) {
+                    showVisaStampDialog(a);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                JOptionPane.showMessageDialog(this, "Application ID not found!", "Not Found", JOptionPane.ERROR_MESSAGE);
+            }
+        });
+
+        panel.add(searchPanel, BorderLayout.NORTH);
+        return panel;
+    }
+
+    private JPanel createAdminPanel() {
+        JPanel p = new JPanel(new BorderLayout(15, 15));
+        p.setBackground(LIGHT_GRAY);
+        p.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        JPanel headerPanel = new JPanel(new BorderLayout());
+        headerPanel.setBackground(OFFICIAL_BLUE);
+        headerPanel.setBorder(BorderFactory.createEmptyBorder(15, 20, 15, 20));
+
+        JLabel head = new JLabel("ADMIN PORTAL - VISA PROCESSING", JLabel.CENTER);
+        head.setFont(new Font("Segoe UI", Font.BOLD, 26));
+        head.setForeground(Color.WHITE);
+
+        JButton backBtn = new JButton("LOGOUT");
+        styleOfficialButton(backBtn, OFFICIAL_RED, Color.WHITE);
+        backBtn.setPreferredSize(new Dimension(120, 40));
+
+        headerPanel.add(head, BorderLayout.CENTER);
+        headerPanel.add(backBtn, BorderLayout.EAST);
+
+        JTextArea display = new JTextArea(18, 70);
+        display.setEditable(false);
+        display.setFont(new Font("Consolas", Font.PLAIN, 13));
+        display.setBackground(LIGHT_GRAY);
+        display.setMargin(new Insets(10, 10, 10, 10));
+        JScrollPane scroll = new JScrollPane(display);
+        scroll.setPreferredSize(new Dimension(900, 350));
+
+        JPanel controlsWrapper = new JPanel(new BorderLayout());
+        controlsWrapper.setBackground(Color.WHITE);
+        controlsWrapper.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createTitledBorder(BorderFactory.createLineBorder(OFFICIAL_BLUE, 2),
+                        "Application Management",
+                        0, 0, new Font("Segoe UI", Font.BOLD, 16), OFFICIAL_BLUE),
+                BorderFactory.createEmptyBorder(20, 20, 20, 20)
+        ));
+
+        JPanel controlsGrid = new JPanel(new GridBagLayout());
+        controlsGrid.setBackground(Color.WHITE);
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(8, 10, 8, 10);
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+
+        JLabel appIdLabel = new JLabel("Application ID:");
+        appIdLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        JTextField appId = new JTextField(25);
+        appId.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        appId.setPreferredSize(new Dimension(300, 35));
+
+        JLabel statusLabel = new JLabel("Visa Status:");
+        statusLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        String[] statuses = {"Pending", "Approved", "Rejected", "Under Review", "Documents Required"};
+        JComboBox<String> statusBox = new JComboBox<>(statuses);
+        statusBox.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        statusBox.setPreferredSize(new Dimension(300, 35));
+
+        JLabel biometricLabel = new JLabel("Biometric Status:");
+        biometricLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        String[] biometricStatus = {"Not Done", "Scheduled", "Completed"};
+        JComboBox<String> biometricBox = new JComboBox<>(biometricStatus);
+        biometricBox.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        biometricBox.setPreferredSize(new Dimension(300, 35));
+
+        JLabel interviewLabel = new JLabel("Interview Status:");
+        interviewLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        String[] interviewStatus = {"Not Scheduled", "Scheduled", "Completed", "Not Required"};
+        JComboBox<String> interviewBox = new JComboBox<>(interviewStatus);
+        interviewBox.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        interviewBox.setPreferredSize(new Dimension(300, 35));
+
+        gbc.gridx = 0; gbc.gridy = 0; gbc.anchor = GridBagConstraints.EAST;
+        controlsGrid.add(appIdLabel, gbc);
+        gbc.gridx = 1; gbc.anchor = GridBagConstraints.WEST;
+        controlsGrid.add(appId, gbc);
+
+        gbc.gridx = 0; gbc.gridy = 1; gbc.anchor = GridBagConstraints.EAST;
+        controlsGrid.add(statusLabel, gbc);
+        gbc.gridx = 1; gbc.anchor = GridBagConstraints.WEST;
+        controlsGrid.add(statusBox, gbc);
+
+        gbc.gridx = 0; gbc.gridy = 2; gbc.anchor = GridBagConstraints.EAST;
+        controlsGrid.add(biometricLabel, gbc);
+        gbc.gridx = 1; gbc.anchor = GridBagConstraints.WEST;
+        controlsGrid.add(biometricBox, gbc);
+
+        gbc.gridx = 0; gbc.gridy = 3; gbc.anchor = GridBagConstraints.EAST;
+        controlsGrid.add(interviewLabel, gbc);
+        gbc.gridx = 1; gbc.anchor = GridBagConstraints.WEST;
+        controlsGrid.add(interviewBox, gbc);
+
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 20, 15));
+        buttonPanel.setBackground(Color.WHITE);
+
+        JButton viewBtn = new JButton("VIEW ALL APPLICATIONS");
+        styleOfficialButton(viewBtn, OFFICIAL_BLUE, Color.WHITE);
+        viewBtn.setPreferredSize(new Dimension(250, 45));
+
+        JButton updateBtn = new JButton("UPDATE STATUS");
+        styleOfficialButton(updateBtn, OFFICIAL_GREEN, Color.WHITE);
+        updateBtn.setPreferredSize(new Dimension(250, 45));
+
+        buttonPanel.add(viewBtn);
+        buttonPanel.add(updateBtn);
+
+        controlsWrapper.add(controlsGrid, BorderLayout.CENTER);
+        controlsWrapper.add(buttonPanel, BorderLayout.SOUTH);
+
+        viewBtn.addActionListener(e -> {
+            List<Applicant> list = FileHandler.readApplicants();
+            StringBuilder sb = new StringBuilder();
+            if (list.isEmpty()) {
+                display.setText("═══════════════════════════════════════\n" +
+                        "   NO APPLICATIONS FOUND\n" +
+                        "═══════════════════════════════════════");
+                return;
+            }
+            sb.append("═══════════════════════════════════════════════════════════════\n");
+            sb.append("                  ALL VISA APPLICATIONS\n");
+            sb.append("═══════════════════════════════════════════════════════════════\n\n");
+            for (Applicant a : list) sb.append(a.toString()).append("\n");
+            display.setText(sb.toString());
+            display.setCaretPosition(0);
+        });
+
+        updateBtn.addActionListener(e -> {
+            String id = appId.getText().trim();
+            if (id.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "Please enter Application ID!", "Missing ID", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            List<Applicant> list = FileHandler.readApplicants();
+            boolean found = false;
+            for (Applicant a : list) {
+                if (a.appId.equalsIgnoreCase(id)) {
+                    a.status = statusBox.getSelectedItem().toString();
+                    a.biometricStatus = biometricBox.getSelectedItem().toString();
+                    a.interviewStatus = interviewBox.getSelectedItem().toString();
+                    found = true;
+                    break;
+                }
+            }
+
+            if (found) {
+                FileHandler.updateFile(list);
+                display.setText("═══════════════════════════════════════\n" +
+                        "   STATUS UPDATED SUCCESSFULLY\n" +
+                        "═══════════════════════════════════════\n\n" +
+                        "Application ID: " + id + "\n" +
+                        "New Status: " + statusBox.getSelectedItem() + "\n" +
+                        "Biometric: " + biometricBox.getSelectedItem() + "\n" +
+                        "Interview: " + interviewBox.getSelectedItem() + "\n\n" +
+                        "Applicant will be notified.");
+                appId.setText("");
+            } else {
+                display.setText("═══════════════════════════════════════\n" +
+                        "   APPLICATION NOT FOUND\n" +
+                        "═══════════════════════════════════════\n\n" +
+                        "Application ID: " + id + "\n\n" +
+                        "Please verify the ID and try again.");
+            }
+        });
+
+        backBtn.addActionListener(e -> {
+            if (currentUser != null) FileHandler.logAudit(currentUser.username, "LOGOUT", "self", "Admin logged out");
+            cl.show(mainPanel, "Login");
+        });
+
+        p.add(headerPanel, BorderLayout.NORTH);
+        p.add(controlsWrapper, BorderLayout.CENTER);
+        p.add(scroll, BorderLayout.SOUTH);
+        return p;
+    }
+
+    private JPanel createSuperAdminPanel() {
+        JPanel p = new JPanel(new BorderLayout(15, 15));
+        p.setBackground(new Color(245, 245, 245)); // LIGHT_GRAY
+
+        JPanel headerPanel = new JPanel(new BorderLayout());
+        headerPanel.setBackground(new Color(0, 51, 102)); // OFFICIAL_BLUE
+        headerPanel.setBorder(BorderFactory.createEmptyBorder(15, 20, 15, 20));
+
+        JLabel head = new JLabel("SUPER ADMIN DASHBOARD", JLabel.CENTER);
+        head.setFont(new Font("Segoe UI", Font.BOLD, 26));
+        head.setForeground(Color.WHITE);
+
+        JButton logoutBtn = new JButton("LOGOUT");
+        logoutBtn.setBackground(new Color(178, 34, 34)); // OFFICIAL_RED
+        logoutBtn.setForeground(Color.WHITE);
+        logoutBtn.setFocusPainted(false);
+        logoutBtn.setFont(new Font("Segoe UI", Font.BOLD, 15));
+        logoutBtn.setPreferredSize(new Dimension(120, 40));
+        logoutBtn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+
+        headerPanel.add(head, BorderLayout.CENTER);
+        headerPanel.add(logoutBtn, BorderLayout.EAST);
+
+        JTabbedPane tabbedPane = new JTabbedPane();
+        tabbedPane.setFont(new Font("Segoe UI", Font.BOLD, 15));
+
+        tabbedPane.addTab("User Management", createUserManagementTab());
+        tabbedPane.addTab("Admin Approval", createAdminApprovalTab());
+        tabbedPane.addTab("Login History", createLoginHistoryTab());
+        tabbedPane.addTab("Visa Applications", createSuperAdminVisaTab());
+
+        logoutBtn.addActionListener(e -> {
+            if (currentUser != null) {
+                FileHandler.logAudit(currentUser.username, "LOGOUT", "self", "Logged out");
+            }
+            cl.show(mainPanel, "Login");
+        });
+
+        p.add(headerPanel, BorderLayout.NORTH);
+        p.add(tabbedPane, BorderLayout.CENTER);
+        return p;
+    }
+
+    private JPanel createUserManagementTab() {
+        JPanel panel = new JPanel(new BorderLayout(10, 10));
+        panel.setBackground(Color.WHITE);
+        panel.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        String[] columns = {"Username", "Password (Encrypted)", "Role", "Status", "Login Count", "Last Login"};
+        DefaultTableModel model = new DefaultTableModel(columns, 0) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        };
+
+        JTable table = new JTable(model);
+        table.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        table.setRowHeight(30);
+        table.getTableHeader().setFont(new Font("Segoe UI", Font.BOLD, 14));
+
+        JScrollPane scrollPane = new JScrollPane(table);
+
+        JButton refreshBtn = new JButton("REFRESH");
+        styleOfficialButton(refreshBtn, OFFICIAL_BLUE, Color.WHITE);
+
+        JButton viewPasswordBtn = new JButton("VIEW PASSWORD");
+        styleOfficialButton(viewPasswordBtn, OFFICIAL_GREEN, Color.WHITE);
+
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        buttonPanel.setBackground(Color.WHITE);
+        buttonPanel.add(refreshBtn);
+        buttonPanel.add(viewPasswordBtn);
+
+        refreshBtn.addActionListener(e -> {
+            model.setRowCount(0);
+            List<User> users = FileHandler.readUsers();
+            for (User u : users) {
+                model.addRow(new Object[]{
+                        u.username,
+                        u.password.length() > 20 ? u.password.substring(0, 20) + "..." : u.password,
+                        u.role,
+                        u.status,
+                        u.loginCount,
+                        u.lastLogin
+                });
+            }
+            if (currentUser != null) FileHandler.logAudit(currentUser.username, "VIEW_USERS", "all", "Viewed all users");
+        });
+
+        viewPasswordBtn.addActionListener(e -> {
+            int selectedRow = table.getSelectedRow();
+            if (selectedRow == -1) { JOptionPane.showMessageDialog(panel, "Please select a user first!"); return; }
+            String username = table.getValueAt(selectedRow, 0).toString();
+            List<User> users = FileHandler.readUsers();
+            for (User u : users) {
+                if (u.username.equals(username)) {
+                    JOptionPane.showMessageDialog(panel,
+                            "Username: " + u.username + "\n" +
+                                    "Password (stored):\n" + u.password + "\n\n" +
+                                    "Note: In production store hashes, not plain passwords.",
+                            "Password Information", JOptionPane.INFORMATION_MESSAGE);
+                    if (currentUser != null) FileHandler.logAudit(currentUser.username, "VIEW_PASSWORD", username, "Viewed password");
+                    break;
+                }
+            }
+        });
+
+        refreshBtn.doClick();
+
+        panel.add(scrollPane, BorderLayout.CENTER);
+        panel.add(buttonPanel, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private JPanel createAdminApprovalTab() {
+        JPanel panel = new JPanel(new BorderLayout(10, 10));
+        panel.setBackground(Color.WHITE);
+        panel.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        String[] columns = {"Username", "Role", "Status", "Registration Date"};
+        DefaultTableModel model = new DefaultTableModel(columns, 0) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        };
+
+        JTable table = new JTable(model);
+        table.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        table.setRowHeight(30);
+        table.getTableHeader().setFont(new Font("Segoe UI", Font.BOLD, 14));
+
+        JScrollPane scrollPane = new JScrollPane(table);
+
+        JButton approveBtn = new JButton("APPROVE");
+        styleOfficialButton(approveBtn, OFFICIAL_GREEN, Color.WHITE);
+
+        JButton rejectBtn = new JButton("REJECT");
+        styleOfficialButton(rejectBtn, OFFICIAL_RED, Color.WHITE);
+
+        JButton refreshBtn = new JButton("REFRESH");
+        styleOfficialButton(refreshBtn, OFFICIAL_BLUE, Color.WHITE);
+
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        buttonPanel.setBackground(Color.WHITE);
+        buttonPanel.add(refreshBtn);
+        buttonPanel.add(approveBtn);
+        buttonPanel.add(rejectBtn);
+
+        refreshBtn.addActionListener(e -> {
+            model.setRowCount(0);
+            List<User> users = FileHandler.readUsers();
+            for (User u : users) {
+                if (u.status.equals("pending")) {
+                    model.addRow(new Object[]{u.username, u.role, u.status, u.registrationDate});
+                }
+            }
+        });
+
+        approveBtn.addActionListener(e -> {
+            int selectedRow = table.getSelectedRow();
+            if (selectedRow == -1) { JOptionPane.showMessageDialog(panel, "Please select a user first!"); return; }
+            String username = table.getValueAt(selectedRow, 0).toString();
+            List<User> users = FileHandler.readUsers();
+            for (User u : users) {
+                if (u.username.equals(username)) {
+                    u.status = "active";
+                    if (currentUser != null) u.approvedBy = currentUser.username;
+                    break;
+                }
+            }
+            FileHandler.updateUsers(users);
+            if (currentUser != null) FileHandler.logAudit(currentUser.username, "APPROVE_ADMIN", username, "Approved admin registration");
+            JOptionPane.showMessageDialog(panel, "Admin approved successfully!");
+            refreshBtn.doClick();
+        });
+
+        rejectBtn.addActionListener(e -> {
+            int selectedRow = table.getSelectedRow();
+            if (selectedRow == -1) { JOptionPane.showMessageDialog(panel, "Please select a user first!"); return; }
+            String username = table.getValueAt(selectedRow, 0).toString();
+            List<User> users = FileHandler.readUsers();
+            users.removeIf(u -> u.username.equals(username));
+            FileHandler.updateUsers(users);
+            if (currentUser != null) FileHandler.logAudit(currentUser.username, "REJECT_ADMIN", username, "Rejected admin registration");
+            JOptionPane.showMessageDialog(panel, "Admin registration rejected!");
+            refreshBtn.doClick();
+        });
+
+        refreshBtn.doClick();
+
+        panel.add(scrollPane, BorderLayout.CENTER);
+        panel.add(buttonPanel, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private JPanel createLoginHistoryTab() {
+        JPanel panel = new JPanel(new BorderLayout(10, 10));
+        panel.setBackground(Color.WHITE);
+        panel.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        JTextArea textArea = new JTextArea();
+        textArea.setEditable(false);
+        textArea.setFont(new Font("Consolas", Font.PLAIN, 13));
+        JScrollPane scrollPane = new JScrollPane(textArea);
+
+        JButton refreshBtn = new JButton("REFRESH");
+        styleOfficialButton(refreshBtn, OFFICIAL_BLUE, Color.WHITE);
+
+        refreshBtn.addActionListener(e -> {
+            List<String> logs = FileHandler.readLoginHistory();
+            StringBuilder sb = new StringBuilder();
+            sb.append("═══════════════════════════════════════════════════════════════\n");
+            sb.append("                       LOGIN HISTORY\n");
+            sb.append("═══════════════════════════════════════════════════════════════\n\n");
+            for (String log : logs) sb.append(log).append("\n");
+            textArea.setText(sb.toString());
+        });
+
+        refreshBtn.doClick();
+
+        panel.add(scrollPane, BorderLayout.CENTER);
+        panel.add(refreshBtn, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private JPanel createSuperAdminVisaTab() {
+        JPanel p = new JPanel(new BorderLayout(15, 15));
+        p.setBackground(Color.WHITE);
+        p.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+        JTextArea display = new JTextArea(18, 70);
+        display.setEditable(false);
+        display.setFont(new Font("Consolas", Font.PLAIN, 13));
+        display.setBackground(new Color(245, 245, 245));
+        display.setMargin(new Insets(10, 10, 10, 10));
+        JScrollPane scroll = new JScrollPane(display);
+
+        JButton viewBtn = new JButton("VIEW ALL APPLICATIONS");
+        styleOfficialButton(viewBtn, OFFICIAL_BLUE, Color.WHITE);
+        viewBtn.setPreferredSize(new Dimension(250, 45));
+
+        viewBtn.addActionListener(e -> {
+            List<Applicant> list = FileHandler.readApplicants();
+            StringBuilder sb = new StringBuilder();
+            if (list.isEmpty()) {
+                display.setText("No applications found");
+                return;
+            }
+            sb.append("═══════════════════════════════════════\n");
+            sb.append("      ALL VISA APPLICATIONS\n");
+            sb.append("═══════════════════════════════════════\n\n");
+            for (Applicant a : list) sb.append(a.toString()).append("\n");
+            display.setText(sb.toString());
+            display.setCaretPosition(0);
+        });
+
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        buttonPanel.setBackground(Color.WHITE);
+        buttonPanel.add(viewBtn);
+
+        p.add(buttonPanel, BorderLayout.NORTH);
+        p.add(scroll, BorderLayout.CENTER);
+        return p;
+    }
+
+    private void styleOfficialButton(JButton btn, Color bgColor, Color fgColor) {
+        btn.setBackground(bgColor);
+        btn.setForeground(fgColor);
+        btn.setFocusPainted(false);
+        btn.setFont(new Font("Segoe UI", Font.BOLD, 15));
+        btn.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(bgColor.darker(), 1),
+                BorderFactory.createEmptyBorder(12, 25, 12, 25)
+        ));
+        btn.setOpaque(true);
+        btn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        btn.setMaximumSize(new Dimension(350, 45));
+        btn.setAlignmentX(Component.CENTER_ALIGNMENT);
+    }
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(VisaProcessingSystemGUI::new);
+    }
+}
